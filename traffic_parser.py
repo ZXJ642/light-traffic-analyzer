@@ -72,12 +72,16 @@ def open_reader(path):
 class TrafficAnalyzer:
     """一次解析，聚合出报告需要的所有统计量。"""
 
-    def __init__(self, path, ip_filter=None, proto_filter=None, max_packets=0):
+    def __init__(self, path=None, ip_filter=None, proto_filter=None, max_packets=0, live_source=None):
         self.path = path
+        self.live_source = live_source
         self.ip_filter = (ip_filter or "").strip() or None
         self.proto_filter = (proto_filter or "").strip().upper() or None
         self.max_packets = int(max_packets or 0)
-        self.file_size = os.path.getsize(path) if os.path.isfile(path) else 0
+        if live_source:
+            self.file_size = 0
+        else:
+            self.file_size = os.path.getsize(path) if path and os.path.isfile(path) else 0
 
         self.total_packets = 0
         self.total_bytes = 0
@@ -180,6 +184,11 @@ class TrafficAnalyzer:
             self._handle_ip(pkt, size)
         if DNS in pkt:
             self._handle_dns(pkt)
+        self._on_packet(pkt, category, size, ts)
+
+    def _on_packet(self, pkt, category, size, timestamp):
+        """每统计完一个报文后触发，离线解析不关心，实时监控用它推进窗口。"""
+        return
 
     def _handle_arp(self, pkt):
         arp = pkt[ARP]
@@ -318,6 +327,15 @@ class TrafficAnalyzer:
             return
         self.dns_answers[name].add(addr)
         self.dns_answer_counts[name] += 1
+
+    @property
+    def source_label(self):
+        """报告里描述数据来源的一行文字，实时模式没有文件路径。"""
+        if self.live_source:
+            return f"实时抓包（{self.live_source}）"
+        if not self.path:
+            return "-"
+        return os.path.basename(self.path)
 
     @property
     def duration(self):

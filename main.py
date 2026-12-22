@@ -3,16 +3,16 @@
 import argparse
 import os
 import sys
-import tempfile
 
 from anomaly_detect import run_all, summarize
+from live_monitor import print_interfaces, run_live
 from report_generator import (
     build_markdown, human_bytes, human_rate,
     plot_protocol_pie, plot_top_ips, setup_font,
 )
 from traffic_parser import PROTOCOLS, TrafficAnalyzer
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def setup_stdio():
@@ -33,38 +33,36 @@ def setup_stdio():
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="light-traffic-analyzer",
-        description="轻量级离线 pcap/pcapng 流量分析工具：协议分布、TOP 统计、ARP/DNS 异常检测。",
+        description="轻量级 pcap 流量分析工具：支持离线复盘与实时抓包监控，"
+                    "输出协议分布、TOP 统计与 ARP/DNS 异常检测。",
         epilog="仅用于分析自己有权抓取的流量，禁止对公网或他人网络使用。",
     )
     parser.add_argument("pcap", nargs="?", help="本地 .pcap / .pcapng 文件路径")
-    parser.add_argument("-o", "--output", default="report.md", help="Markdown 报告输出路径（默认 report.md）")
+    parser.add_argument("-o", "--output", default=None,
+                        help="Markdown 报告输出路径（离线默认 report.md，实时默认 report_live.md）")
     parser.add_argument("--top", type=int, default=10, help="TOP 列表长度（默认 10）")
     parser.add_argument("--ip", dest="ip_filter", help="只统计与该 IP 相关的报文")
     parser.add_argument("--proto", dest="proto_filter", choices=[p.lower() for p in PROTOCOLS],
                         help="只统计某类协议：tcp/udp/icmp/arp/dns/other")
-    parser.add_argument("--max-packets", type=int, default=0, help="最多解析前 N 个报文（默认全量）")
+    parser.add_argument("--max-packets", type=int, default=0,
+                        help="最多处理 N 个报文（离线抽样 / 实时到量停止）")
     parser.add_argument("--no-chart", action="store_true", help="不生成图表")
-    parser.add_argument("--live", action="store_true", help="实时抓包后分析（需自行确认抓包权限）")
-    parser.add_argument("--iface", help="实时抓包网卡名，如 eth0 / WLAN")
-    parser.add_argument("--duration", type=int, default=30, help="实时抓包时长秒数（默认 30）")
+    parser.add_argument("--live", action="store_true", help="实时抓包并边抓边分析（需自行确认抓包权限）")
+    parser.add_argument("--iface", help="实时抓包网卡名，如 WLAN / eth0")
+    parser.add_argument("--duration", type=int, default=30,
+                        help="实时抓包总时长秒数（默认 30，填 0 表示直到 Ctrl+C）")
+    parser.add_argument("--window", type=float, default=5.0, help="实时统计窗口秒数（默认 5）")
+    parser.add_argument("--filter", dest="bpf_filter",
+                        help='实时抓包 BPF 过滤表达式，如 "ip" 或 "tcp port 443"')
+    parser.add_argument("--list-ifs", action="store_true", help="列出可用网卡后退出")
+    parser.add_argument("--all-ifs", action="store_true",
+                        help="配合 --list-ifs，把 Npcap 虚拟接口也一并列出")
+    parser.add_argument("--quiet", action="store_true",
+                        help="实时模式不打印每个窗口，只在结束时汇总")
     parser.add_argument("--confirm-authorized", action="store_true",
                         help="确认抓包目标为自有网络，配合 --live 使用")
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {VERSION}")
     return parser
-
-
-def capture_live(iface, duration, max_packets):
-    """实时抓包先落盘成临时 pcap，再走同一套离线分析流程。"""
-    from scapy.all import sniff, wrpcap
-
-    packets = sniff(iface=iface, timeout=duration,
-                    count=max_packets or 0, store=True)
-    if not packets:
-        raise RuntimeError("未抓到任何报文，请检查网卡名与权限（Windows 需安装 Npcap）")
-    fd, path = tempfile.mkstemp(prefix="lta_live_", suffix=".pcap")
-    os.close(fd)
-    wrpcap(path, packets)
-    return path
 
 
 def print_console(analyzer, findings, severity_stats, report_path):
@@ -73,7 +71,7 @@ def print_console(analyzer, findings, severity_stats, report_path):
     print()
     print("流量分析结果")
     print(line)
-    print(f"文件        : {analyzer.path}")
+    print(f"来源        : {analyzer.source_label}")
     print(f"报文数      : {analyzer.total_packets}    字节数 : {human_bytes(analyzer.total_bytes)}")
     print(f"抓包时长    : {analyzer.duration:.2f} s    平均速率 : {human_rate(analyzer.bits_per_second)}")
     print(f"起止时间    : {analyzer.start_time_text} -> {analyzer.end_time_text}")
@@ -116,49 +114,14 @@ def print_console(analyzer, findings, severity_stats, report_path):
     print()
 
 
-def main(argv=None):
-    setup_stdio()
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if args.live:
-        if not args.confirm_authorized:
-            parser.error("实时抓包需要加 --confirm-authorized，并确认目标是你自己的网络")
-        try:
-            pcap_path = capture_live(args.iface, args.duration, args.max_packets)
-        except Exception as exc:
-            print(f"实时抓包失败：{exc}", file=sys.stderr)
-            return 2
-    else:
-        if not args.pcap:
-            parser.error("请指定要分析的 pcap/pcapng 文件，或使用 --live 实时抓包")
-        pcap_path = args.pcap
-
-    if not os.path.isfile(pcap_path):
-        print(f"文件不存在：{pcap_path}", file=sys.stderr)
-        return 2
-
-    try:
-        analyzer = TrafficAnalyzer(
-            pcap_path,
-            ip_filter=args.ip_filter,
-            proto_filter=args.proto_filter,
-            max_packets=args.max_packets,
-        ).parse()
-    except Exception as exc:
-        print(f"读取抓包文件失败：{exc}", file=sys.stderr)
-        return 2
-
-    if analyzer.total_packets == 0:
-        print("没有可统计的报文（文件为空，或过滤条件过滤掉了全部报文）", file=sys.stderr)
-        return 3
-
+def collect_report(analyzer, args, output_path):
+    """异常检测 + 图表 + Markdown 报告 + 控制台摘要，离线和实时共用。"""
     findings = run_all(analyzer)
     severity_stats = summarize(findings)
 
     chart_paths = {}
     if not args.no_chart:
-        report_dir = os.path.dirname(os.path.abspath(args.output))
+        report_dir = os.path.dirname(os.path.abspath(output_path))
         chart_dir = os.path.join(report_dir, "charts")
         os.makedirs(chart_dir, exist_ok=True)
         chinese_ok = setup_font()
@@ -174,7 +137,73 @@ def main(argv=None):
         except Exception as exc:
             print(f"图表生成失败（报告其余内容不受影响）：{exc}", file=sys.stderr)
 
-    report_path = build_markdown(analyzer, findings, severity_stats, chart_paths, args.output)
+    report_path = build_markdown(analyzer, findings, severity_stats, chart_paths, output_path)
+    return report_path, findings, severity_stats
+
+
+def main(argv=None):
+    setup_stdio()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.list_ifs:
+        return print_interfaces(include_fake=args.all_ifs)
+
+    if args.live:
+        if not args.confirm_authorized:
+            parser.error("实时抓包需要加 --confirm-authorized，并确认目标是你自己的网络")
+        if not args.iface:
+            parser.error("实时抓包需要指定 --iface，可先用 --list-ifs 查看可用网卡")
+        if args.ip_filter or args.proto_filter:
+            print("提示：实时模式不支持 --ip / --proto，请改用 --filter 做 BPF 过滤。",
+                  file=sys.stderr)
+        try:
+            analyzer = run_live(
+                args.iface,
+                duration=args.duration,
+                window=args.window,
+                bpf=args.bpf_filter,
+                max_packets=args.max_packets,
+                quiet=args.quiet,
+            )
+        except Exception as exc:
+            print(f"实时抓包失败：{exc}", file=sys.stderr)
+            return 2
+        if analyzer.total_packets == 0:
+            print("本次没有抓到任何报文，未生成报告。"
+                  "请检查网卡名与过滤器，可用 --list-ifs 重新选择网卡。", file=sys.stderr)
+            return 3
+        if args.max_packets and analyzer.total_packets >= args.max_packets:
+            analyzer.truncated = True
+            analyzer.max_packets = args.max_packets
+        output_path = args.output or "report_live.md"
+    else:
+        if not args.pcap:
+            parser.error("请指定要分析的 pcap/pcapng 文件，或使用 --live 实时抓包")
+        pcap_path = args.pcap
+        if not os.path.isfile(pcap_path):
+            print(f"文件不存在：{pcap_path}", file=sys.stderr)
+            return 2
+        try:
+            analyzer = TrafficAnalyzer(
+                pcap_path,
+                ip_filter=args.ip_filter,
+                proto_filter=args.proto_filter,
+                max_packets=args.max_packets,
+            ).parse()
+        except Exception as exc:
+            print(f"读取抓包文件失败：{exc}", file=sys.stderr)
+            return 2
+        if analyzer.total_packets == 0:
+            print("没有可统计的报文（文件为空，或过滤条件过滤掉了全部报文）", file=sys.stderr)
+            return 3
+        output_path = args.output or "report.md"
+
+    if args.live and not args.quiet:
+        print()
+        print("-" * 62)
+        print("抓包结束，开始汇总")
+    report_path, findings, severity_stats = collect_report(analyzer, args, output_path)
     print_console(analyzer, findings, severity_stats, report_path)
     return 0
 

@@ -134,8 +134,8 @@ def build_markdown(analyzer, findings, severity_stats, chart_paths, out_path, ch
     proto_total = analyzer.total_packets or 1
 
     meta_rows = [
-        ("抓包文件", os.path.basename(analyzer.path)),
-        ("文件大小", human_bytes(analyzer.file_size)),
+        ("数据来源", analyzer.source_label),
+        ("文件大小", "实时抓包（无文件）" if analyzer.live_source else human_bytes(analyzer.file_size)),
         ("开始时间", analyzer.start_time_text),
         ("结束时间", analyzer.end_time_text),
         ("抓包时长", f"{analyzer.duration:.2f} s"),
@@ -173,9 +173,9 @@ def build_markdown(analyzer, findings, severity_stats, chart_paths, out_path, ch
     out.append("# 流量分析报告")
     out.append("")
     out.append(f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}　｜　"
-               f"分析对象：`{analyzer.path}`")
+               f"分析对象：`{analyzer.source_label}`")
     out.append("")
-    out.append("> 本工具面向离线 pcap 复盘与学习，检测规则为启发式判断，"
+    out.append("> 本工具面向 pcap 复盘与实时抓包观察，检测规则为启发式判断，"
                "结论仅供排错参考，不替代专业 IDS/流量审计系统。")
     out.append("")
 
@@ -278,7 +278,11 @@ def build_markdown(analyzer, findings, severity_stats, chart_paths, out_path, ch
     out.append("## 七、复现方式")
     out.append("")
     out.append("```bash")
-    out.append(f"python main.py {os.path.basename(analyzer.path)} -o report.md")
+    if analyzer.live_source:
+        out.append(f"python main.py --live --iface {analyzer.live_source} "
+                   "--window 5 --duration 30 --confirm-authorized -o report_live.md")
+    else:
+        out.append(f"python main.py {os.path.basename(analyzer.path)} -o report.md")
     out.append("```")
     out.append("")
     out.append("## 八、说明与免责")
@@ -286,7 +290,7 @@ def build_markdown(analyzer, findings, severity_stats, chart_paths, out_path, ch
     out.append("- 解析基于 Scapy 读取链路层帧，协议分类优先级：ARP > DNS > TCP > UDP > ICMP > 其他；")
     out.append("- 当前检测规则共 %d 类：ARP 的 IP-MAC 冲突/单 MAC 多 IP、DNS 的多 IP 跨网段解析；" % 2)
     out.append("- 规则为学习型启发式判断，存在误报（如 CDN、代理 ARP、网关迁移），不构成入侵取证结论；")
-    out.append("- 仅用于离线分析自己有权抓取的流量，禁止对公网或他人网络抓包探测。")
+    out.append("- 仅用于分析自己有权抓取的流量，禁止对公网或他人网络抓包探测。")
     out.append("")
 
     content = "\n".join(out)
