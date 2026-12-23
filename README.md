@@ -1,14 +1,9 @@
-# 轻量级网络流量分析工具（Light Traffic Analyzer）
+# Traffic Lens：pcap 流量分析与实时抓包工具
 
 基于 Python + Scapy 的流量分析命令行工具，支持**离线文件复盘**与**实时抓包监控**两种模式：
 解析报文、统计协议分布与 TOP 流量，基于简单规则识别 ARP 欺骗与 DNS 多地址异常，
 输出控制台摘要和一份带图表的 Markdown 报告。
 
-适合网络工程与安全方向的学习者，对照 TCP/IP、ARP、DNS 的报文结构做实验与复盘。
-
-> 定位是**学习型流量复盘工具**，不是 IDS/IPS，不做入侵检测、不做主动探测、不做端口扫描。
-
----
 
 ## 功能
 
@@ -76,9 +71,9 @@ python main.py test_pcaps/sample_mixed.pcap
 
 ---
 
-## 实时抓包（边抓边看）
+## 实时抓包分析
 
-`--live` 不是「抓完再分析」，而是**按时间窗口边抓边输出统计**，结束时自动汇总并生成报告。
+`--live` 按时间窗口边抓边输出统计，结束时自动汇总并生成报告。
 
 ```bash
 # 1. 先看有哪些网卡（自动过滤 Npcap 虚拟接口）
@@ -267,30 +262,6 @@ python -m unittest discover -s tests -t .
 3. **异常复现**：想验证 ARP 规则，可在虚拟机里用 `arpspoof` 对自己的实验网络做一次网关冒充（仅限隔离实验环境），再抓包分析。
 
 **不要**下载来源不明的恶意流量数据集：许可不清、可能夹带真实隐私数据。
-
----
-
-## 打包成 Windows 可执行程序
-
-```bash
-pip install pyinstaller
-python -m PyInstaller --noconfirm --clean --console --name lta --onedir main.py
-python -m PyInstaller --noconfirm --clean --console --name lta-portable --onefile main.py
-```
-
-| 产物 | 说明 |
-| --- | --- |
-| `dist/lta/` | 目录版，含 `lta.exe` 与 `_internal/`，启动快、最稳定，整个目录一起分发 |
-| `dist/lta-portable.exe` | 单文件版（约 40 MB），传输方便，首次启动解压约 7 秒 |
-
-打包注意：
-
-- 目录版不能单独拷走 `lta.exe`，必须和 `_internal/` 放在一起；
-- 打包后 Windows 控制台默认按 GBK 解码，`main.py` 启动时会重设代码页为 UTF-8，避免告警文字乱码；
-- PyInstaller 产物容易被杀软误报，属于打包器特征，可添加信任或改用目录版分发；
-- `build/`、`dist/`、`*.spec` 已在 `.gitignore` 中忽略，不要把二进制推进仓库。
-
-**关于 APK**：本项目依赖 Scapy 的原始套接字抓包和 Matplotlib 绘图，不适合直接转成 Android 应用；真要做移动端需要 Kivy/BeeWare 重写界面，且 Android 上抓包通常需要 root。因此只提供 Windows 桌面版。
 
 ---
 
