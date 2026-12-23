@@ -32,7 +32,7 @@ def setup_stdio():
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="light-traffic-analyzer",
+        prog="traffic-lens",
         description="轻量级 pcap 流量分析工具：支持离线复盘与实时抓包监控，"
                     "输出协议分布、TOP 统计与 ARP/DNS 异常检测。",
         epilog="仅用于分析自己有权抓取的流量，禁止对公网或他人网络使用。",

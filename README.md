@@ -4,7 +4,7 @@
 解析报文、统计协议分布与 TOP 流量，基于简单规则识别 ARP 欺骗与 DNS 多地址异常，
 输出控制台摘要和一份带图表的 Markdown 报告。
 
-面向网络工程与安全方向的初学者：把 TCP/IP、ARP、DNS 学到的报文结构，变成一个能跑、能讲、能排错的小工具。
+适合网络工程与安全方向的学习者，对照 TCP/IP、ARP、DNS 的报文结构做实验与复盘。
 
 > 定位是**学习型流量复盘工具**，不是 IDS/IPS，不做入侵检测、不做主动探测、不做端口扫描。
 
@@ -208,7 +208,7 @@ charts/
 ## 仓库结构
 
 ```text
-light-traffic-analyzer/
+traffic-lens/
 ├── main.py                 # 命令行入口、参数解析、控制台摘要
 ├── traffic_parser.py       # 报文读取、分类、统计、TCP/DNS 状态跟踪
 ├── live_monitor.py         # 实时抓包、时间窗口切分、网卡枚举与控制台输出
@@ -236,7 +236,7 @@ python -m unittest discover -s tests -t .
 
 ---
 
-## 实现要点（面试可讲的部分）
+## 实现要点
 
 1. **逐包流式解析**：用 `PcapReader` / `PcapNgReader` 迭代读取，不在内存里堆整份抓包，大文件只保留聚合计数；`.pcap` 与 `.pcapng` 读失败会自动换另一种读取器重试一次。
 2. **协议分类优先级**：ARP > DNS > TCP > UDP > ICMP > 其他，保证饼图六类互斥且占比之和为 100%，避免 DNS 被同时算进 UDP 造成重复计数。
@@ -257,8 +257,6 @@ python -m unittest discover -s tests -t .
 - DNS 检测无法区分 CDN 与劫持，多 A 记录场景建议对照权威 DNS 解析结果；
 - 不解析 IPv6 扩展头的完整链路，IPv6 流量多数归入「其他」；
 - 大流量下 TCP 流表有上限（2 万条），超出后停止跟踪新流，统计会略有偏差。
-
-把“误报”写清楚，比强行宣称 100% 准确更专业。
 
 ---
 
